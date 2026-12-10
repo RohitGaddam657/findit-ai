@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #050816;
+    background-image:
+      radial-gradient(circle at 15% 15%, rgba(59, 130, 246, 0.14), transparent 38%),
+      radial-gradient(circle at 85% 20%, rgba(139, 92, 246, 0.16), transparent 42%),
+      radial-gradient(circle at 50% 85%, rgba(56, 189, 248, 0.08), transparent 45%);
+    background-attachment: fixed;
+    min-height: 100vh;
+  }
+}
+
+.glass-card {
+  background: linear-gradient(145deg, rgba(17, 25, 54, 0.78), rgba(10, 15, 37, 0.88));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(139, 92, 246, 0.22);
+  box-shadow: 0 8px 32px rgba(2, 6, 23, 0.55);
+}
+
+.glass-card-hover {
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.glass-card-hover:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.45);
+  box-shadow: 0 12px 36px rgba(59, 130, 246, 0.18);
+}
+
+.glow-gradient-btn {
+  background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+  box-shadow: 0 0 24px rgba(124, 58, 237, 0.35);
+  transition: filter 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+.glow-gradient-btn:hover {
+  filter: brightness(1.1);
+  box-shadow: 0 0 32px rgba(56, 189, 248, 0.45);
+}
+
+.glow-gradient-btn:active {
+  transform: scale(0.98);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #070b1d;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(139, 92, 246, 0.35);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.55);
+}
