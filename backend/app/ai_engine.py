@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 import math
 import re
@@ -162,6 +163,58 @@ def extract_nlp_attributes(
     }
 
 
+def _analyze_pil_image(im: "Image.Image", fallback_text: str) -> Dict[str, Any]:
+    rgb = im.convert("RGB")
+    width, height = rgb.size
+    small = rgb.resize((16, 16))
+    arr = np.asarray(small, dtype=np.float32)
+    # RGB normalized 8-bin histograms (24 dims)
+    hist_r, _ = np.histogram(arr[:, :, 0], bins=8, range=(0, 256))
+    hist_g, _ = np.histogram(arr[:, :, 1], bins=8, range=(0, 256))
+    hist_b, _ = np.histogram(arr[:, :, 2], bins=8, range=(0, 256))
+    hist = np.concatenate([hist_r, hist_g, hist_b]).astype(np.float32)
+    norm = float(np.linalg.norm(hist))
+    if norm > 1e-8:
+        hist = hist / norm
+
+    # Perceptual difference hash (8x8)
+    gray = rgb.convert("L").resize((9, 8))
+    g_arr = np.asarray(gray, dtype=np.int16)
+    bits = (g_arr[:, 1:] > g_arr[:, :-1]).flatten().astype(int).tolist()
+
+    stat = ImageStat.Stat(rgb)
+    mean_r, mean_g, mean_b = [round(v, 1) for v in stat.mean]
+    dominant_color = _classify_rgb(mean_r, mean_g, mean_b)
+
+    return {
+        "has_image": True,
+        "width": width,
+        "height": height,
+        "aspect_ratio": round(width / max(height, 1), 3),
+        "mean_rgb": [mean_r, mean_g, mean_b],
+        "dominant_color": dominant_color,
+        "histogram": [round(float(x), 5) for x in hist],
+        "dhash": bits,
+        "visual_tags": _infer_visual_tags(fallback_text, dominant_color),
+    }
+
+
+def _load_stored_image_bytes(filename: str) -> Optional[bytes]:
+    """Read an image uploaded on any serverless instance from the database."""
+    try:
+        from .database import SessionLocal
+        from .models import StoredFile
+
+        db = SessionLocal()
+        try:
+            row = db.query(StoredFile).filter(StoredFile.filename == filename).first()
+            return bytes(row.data) if row and row.data else None
+        finally:
+            db.close()
+    except Exception:
+        return None
+
+
 def analyze_image_file(image_url: Optional[str], fallback_text: str = "") -> Dict[str, Any]:
     """
     Analyze an uploaded image file using Pillow/NumPy (color histogram, brightness,
@@ -173,39 +226,15 @@ def analyze_image_file(image_url: Optional[str], fallback_text: str = "") -> Dic
         if img_path.exists() and img_path.is_file():
             try:
                 with Image.open(img_path) as im:
-                    rgb = im.convert("RGB")
-                    width, height = rgb.size
-                    small = rgb.resize((16, 16))
-                    arr = np.asarray(small, dtype=np.float32)
-                    # RGB normalized 8-bin histograms (24 dims)
-                    hist_r, _ = np.histogram(arr[:, :, 0], bins=8, range=(0, 256))
-                    hist_g, _ = np.histogram(arr[:, :, 1], bins=8, range=(0, 256))
-                    hist_b, _ = np.histogram(arr[:, :, 2], bins=8, range=(0, 256))
-                    hist = np.concatenate([hist_r, hist_g, hist_b]).astype(np.float32)
-                    norm = float(np.linalg.norm(hist))
-                    if norm > 1e-8:
-                        hist = hist / norm
+                    return _analyze_pil_image(im, fallback_text)
+            except Exception:
+                pass
 
-                    # Perceptual difference hash (8x8)
-                    gray = rgb.convert("L").resize((9, 8))
-                    g_arr = np.asarray(gray, dtype=np.int16)
-                    bits = (g_arr[:, 1:] > g_arr[:, :-1]).flatten().astype(int).tolist()
-
-                    stat = ImageStat.Stat(rgb)
-                    mean_r, mean_g, mean_b = [round(v, 1) for v in stat.mean]
-                    dominant_color = _classify_rgb(mean_r, mean_g, mean_b)
-
-                    return {
-                        "has_image": True,
-                        "width": width,
-                        "height": height,
-                        "aspect_ratio": round(width / max(height, 1), 3),
-                        "mean_rgb": [mean_r, mean_g, mean_b],
-                        "dominant_color": dominant_color,
-                        "histogram": [round(float(x), 5) for x in hist],
-                        "dhash": bits,
-                        "visual_tags": _infer_visual_tags(fallback_text, dominant_color),
-                    }
+        content = _load_stored_image_bytes(rel.split("/")[-1])
+        if content:
+            try:
+                with Image.open(io.BytesIO(content)) as im:
+                    return _analyze_pil_image(im, fallback_text)
             except Exception:
                 pass
 

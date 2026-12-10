@@ -11,7 +11,7 @@ from .agents import (
     ReportAnalysisAgent,
     get_system_config,
 )
-from .config import UPLOADS_DIR
+from .config import BASE_DIR, UPLOADS_DIR
 from .models import AuditLog, Item, Match, Recovery, User, Verification
 from .security import hash_password, record_audit_log
 
@@ -19,7 +19,8 @@ from .security import hash_password, record_audit_log
 def _draw_demo_image(filename: str, style: str) -> str:
     """Create crisp, realistic stylized item images in uploads/ so all demo items have real image files."""
     path: Path = UPLOADS_DIR / filename
-    if path.exists():
+    bundled = BASE_DIR / "uploads" / filename
+    if path.exists() or bundled.exists():
         return f"/uploads/{filename}"
 
     w, h = 480, 360

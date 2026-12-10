@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -177,6 +178,19 @@ class AuditLog(Base):
     severity = Column(String(20), nullable=False, default="info")
 
     user = relationship("User", back_populates="audit_logs")
+
+
+class StoredFile(Base):
+    """Uploaded images kept in the database so they survive on stateless serverless instances."""
+
+    __tablename__ = "stored_files"
+
+    file_id = Column(Integer, primary_key=True, autoincrement=True)
+    filename = Column(String(255), unique=True, nullable=False, index=True)
+    content_type = Column(String(100), nullable=False, default="image/png")
+    data = Column(LargeBinary, nullable=False)
+    size_bytes = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class SystemConfig(Base):

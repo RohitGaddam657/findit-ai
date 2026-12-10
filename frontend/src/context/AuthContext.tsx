@@ -61,18 +61,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const tok = getStoredToken();
     if (!user || !tok) return;
-    const ws = createNotificationSocket(tok, (notif) => {
+
+    let stopped = false;
+    let primed = false;
+    const seen = new Set<number>();
+
+    const announce = (notif: { title: string; message: string }) => {
       setUnreadCount((c) => c + 1);
       setToast({ title: notif.title, message: notif.message });
+    };
+
+    // Polling is the reliable path: serverless instances do not share socket state.
+    const poll = async () => {
+      if (stopped) return;
+      try {
+        const list = await apiFetch<NotificationItem[]>('/api/notifications');
+        if (stopped) return;
+        setUnreadCount(list.filter((n) => !n.read_status).length);
+        const unread = list
+          .filter((n) => !n.read_status)
+          .sort((a, b) => a.notification_id - b.notification_id);
+        for (const n of unread) {
+          if (seen.has(n.notification_id)) continue;
+          seen.add(n.notification_id);
+          if (primed) announce(n);
+        }
+        primed = true;
+      } catch {
+        // ignore transient polling errors
+      }
+    };
+
+    void poll();
+
+    const ws = createNotificationSocket(tok, (notif) => {
+      const id = notif?.notification_id;
+      if (typeof id === 'number') {
+        if (seen.has(id)) return;
+        seen.add(id);
+      }
+      if (primed) announce(notif);
     });
+
     const ping = window.setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send('ping');
       }
     }, 25000);
+    const pollTimer = window.setInterval(() => void poll(), 15000);
+
     return () => {
+      stopped = true;
       window.clearInterval(ping);
-      ws.close();
+      window.clearInterval(pollTimer);
+      ws?.close();
     };
   }, [user]);
 

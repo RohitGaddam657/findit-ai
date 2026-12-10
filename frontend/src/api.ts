@@ -39,22 +39,31 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   return res.json();
 }
 
+/**
+ * Live notification socket. Returns null when the browser or the host cannot
+ * open one (serverless platforms may close it), so callers keep polling.
+ */
 export function createNotificationSocket(
   token: string,
   onNotification: (notif: any) => void
-): WebSocket {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${proto}//${window.location.host}/ws/notifications?token=${encodeURIComponent(token)}`;
-  const ws = new WebSocket(url);
-  ws.onmessage = (ev) => {
-    try {
-      const payload = JSON.parse(ev.data);
-      if (payload?.type === 'notification' && payload.notification) {
-        onNotification(payload.notification);
+): WebSocket | null {
+  try {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = `${proto}//${window.location.host}/ws/notifications?token=${encodeURIComponent(token)}`;
+    const ws = new WebSocket(url);
+    ws.onmessage = (ev) => {
+      try {
+        const payload = JSON.parse(ev.data);
+        if (payload?.type === 'notification' && payload.notification) {
+          onNotification(payload.notification);
+        }
+      } catch {
+        // ignore malformed frames
       }
-    } catch {
-      // ignore malformed frames
-    }
-  };
-  return ws;
+    };
+    ws.onerror = () => ws.close();
+    return ws;
+  } catch {
+    return null;
+  }
 }

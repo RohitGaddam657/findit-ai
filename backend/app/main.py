@@ -1,4 +1,5 @@
 import json
+import mimetypes
 import secrets
 import uuid
 from contextlib import asynccontextmanager
@@ -19,7 +20,7 @@ from fastapi import (
     status,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from . import ai_engine
@@ -32,7 +33,7 @@ from .agents import (
     ReportAnalysisAgent,
     get_system_config,
 )
-from .config import UPLOADS_DIR, settings
+from .config import BASE_DIR, FRONTEND_DIST_DIR, UPLOADS_DIR, settings
 from .database import Base, SessionLocal, engine, get_db
 from .demo_seed import seed_demo_data
 from .models import (
@@ -42,6 +43,7 @@ from .models import (
     Match,
     Notification,
     Recovery,
+    StoredFile,
     SystemConfig,
     User,
     Verification,
@@ -88,6 +90,9 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         seed_demo_data(db)
+    except Exception:
+        # A concurrent cold start may seed at the same time; never fail the request.
+        db.rollback()
     finally:
         db.close()
     yield
@@ -104,7 +109,25 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
+@app.get("/uploads/{filename}", include_in_schema=False)
+def serve_upload(filename: str):
+    """Serve demo images from disk and user uploads from the database."""
+    safe = Path(filename).name
+    for disk_path in (UPLOADS_DIR / safe, BUNDLED_UPLOADS_DIR / safe):
+        if disk_path.exists() and disk_path.is_file():
+            media_type = mimetypes.guess_type(safe)[0] or "application/octet-stream"
+            return FileResponse(disk_path, media_type=media_type, headers={"Cache-Control": "public, max-age=86400"})
+
+    db = SessionLocal()
+    try:
+        stored = db.query(StoredFile).filter(StoredFile.filename == safe).first()
+        if not stored:
+            raise HTTPException(status_code=404, detail="File not found")
+        content = bytes(stored.data)
+        media_type = stored.content_type or "application/octet-stream"
+    finally:
+        db.close()
+    return Response(content=content, media_type=media_type, headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 def _serialize_item(item: Item) -> ItemOut:
@@ -272,6 +295,9 @@ def health_check():
     }
 
 
+BUNDLED_UPLOADS_DIR = BASE_DIR / "uploads"
+
+
 @app.get("/api/public/overview")
 def public_overview(db: Session = Depends(get_db)):
     total_lost = db.query(Item).filter(Item.item_type == "lost").count()
@@ -382,6 +408,7 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024
 async def upload_image(
     request: Request,
     file: UploadFile = File(...),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     check_rate_limit(request, "upload_image", max_requests=25)
@@ -396,8 +423,17 @@ async def upload_image(
         raise HTTPException(status_code=400, detail="Uploaded file appears empty or corrupt.")
 
     safe_name = f"item_{current_user.user_id}_{uuid.uuid4().hex[:10]}{ext}"
-    dest = UPLOADS_DIR / safe_name
-    dest.write_bytes(content)
+    content_type = file.content_type or mimetypes.guess_type(safe_name)[0] or "image/png"
+
+    # Persist in the database: serverless instances do not share a disk.
+    db.add(StoredFile(filename=safe_name, content_type=content_type, data=content, size_bytes=len(content)))
+    db.commit()
+
+    # Best-effort local cache (also covers local development).
+    try:
+        (UPLOADS_DIR / safe_name).write_bytes(content)
+    except OSError:
+        pass
 
     image_url = f"/uploads/{safe_name}"
     preview = ai_engine.analyze_image_file(image_url, fallback_text=file.filename or "")
@@ -1127,3 +1163,9 @@ async def websocket_notifications(websocket: WebSocket, token: str = Query(...))
         ws_manager.disconnect(user_id, websocket)
     except Exception:
         ws_manager.disconnect(user_id, websocket)
+
+
+# ---------------- Built Frontend (production only) ----------------
+# FastAPI serves the Vite build locally. On Vercel these files are promoted to the CDN.
+if FRONTEND_DIST_DIR.exists() and hasattr(app, "frontend"):
+    app.frontend("/", directory=str(FRONTEND_DIST_DIR), fallback="index.html")

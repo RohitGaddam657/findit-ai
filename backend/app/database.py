@@ -1,14 +1,32 @@
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import declarative_base, sessionmaker
+
 from .config import settings
 
+
+def _normalize_url(url: str) -> str:
+    if url.startswith("postgres://"):
+        return "postgresql://" + url[len("postgres://") :]
+    return url
+
+
+DATABASE_URL = _normalize_url(settings.database_url)
+IS_SQLITE = DATABASE_URL.startswith("sqlite")
+
 connect_args = {}
-if settings.database_url.startswith("sqlite"):
+engine_options = {"future": True, "pool_pre_ping": True}
+
+if IS_SQLITE:
     connect_args = {"check_same_thread": False}
+else:
+    # Small pool: serverless functions open few connections and recycle them often.
+    engine_options.update({"pool_size": 1, "max_overflow": 2, "pool_recycle": 300, "pool_timeout": 10})
+    if "sslmode=" not in DATABASE_URL and any(h in DATABASE_URL for h in ("neon.tech", "supabase.co", "render.com")):
+        connect_args = {"sslmode": "require"}
 
-engine = create_engine(settings.database_url, connect_args=connect_args, future=True)
+engine = create_engine(DATABASE_URL, connect_args=connect_args, **engine_options)
 
-if settings.database_url.startswith("sqlite"):
+if IS_SQLITE:
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragma(dbapi_connection, connection_record):
         cursor = dbapi_connection.cursor()

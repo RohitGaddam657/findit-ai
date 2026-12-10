@@ -1,11 +1,25 @@
+import base64
+import hashlib
 import os
 from pathlib import Path
+
 from cryptography.fernet import Fernet
 from pydantic_settings import BaseSettings
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-UPLOADS_DIR = BASE_DIR / "uploads"
-UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+
+# On serverless platforms (Vercel) only /tmp is writable, and it is per instance.
+IS_SERVERLESS = bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+UPLOADS_DIR = Path(
+    os.getenv("UPLOADS_DIR", "/tmp/findit_uploads" if IS_SERVERLESS else str(BASE_DIR / "uploads"))
+)
+try:
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
+
+# Built frontend (Vite) that FastAPI serves in production.
+FRONTEND_DIST_DIR = Path(os.getenv("FRONTEND_DIST_DIR", str(BASE_DIR.parent / "frontend" / "dist")))
 
 
 def _default_fernet_key() -> str:
@@ -13,11 +27,17 @@ def _default_fernet_key() -> str:
     if env_key:
         return env_key
     key_file = BASE_DIR / ".fernet.key"
-    if key_file.exists():
-        return key_file.read_text(encoding="utf-8").strip()
-    generated = Fernet.generate_key().decode("utf-8")
-    key_file.write_text(generated, encoding="utf-8")
-    return generated
+    try:
+        if key_file.exists():
+            return key_file.read_text(encoding="utf-8").strip()
+        generated = Fernet.generate_key().decode("utf-8")
+        key_file.write_text(generated, encoding="utf-8")
+        return generated
+    except OSError:
+        # Read-only filesystem: derive a stable key from the JWT secret instead of writing a file.
+        seed = os.getenv("JWT_SECRET_KEY", "findit-ai-dev-jwt-secret-change-in-production")
+        digest = hashlib.sha256(f"findit-ai-fernet:{seed}".encode("utf-8")).digest()
+        return base64.urlsafe_b64encode(digest).decode("utf-8")
 
 
 class Settings(BaseSettings):
