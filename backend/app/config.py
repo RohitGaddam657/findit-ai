@@ -40,9 +40,13 @@ def _default_fernet_key() -> str:
         return base64.urlsafe_b64encode(digest).decode("utf-8")
 
 
+# Serverless filesystems are read-only except /tmp, so the SQLite fallback lives there.
+_DEFAULT_DB_DIR = Path("/tmp") if IS_SERVERLESS else BASE_DIR
+
+
 class Settings(BaseSettings):
     app_name: str = "FindIt AI"
-    database_url: str = os.getenv("DATABASE_URL", f"sqlite:///{(BASE_DIR / 'findit_ai.db').as_posix()}")
+    database_url: str = os.getenv("DATABASE_URL", f"sqlite:///{(_DEFAULT_DB_DIR / 'findit_ai.db').as_posix()}")
     jwt_secret_key: str = os.getenv("JWT_SECRET_KEY", "findit-ai-dev-jwt-secret-change-in-production")
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60 * 24
